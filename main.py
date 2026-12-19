@@ -1,13 +1,16 @@
-"""Supertrend Retest - Binance USDT-M Futures DRY-RUN scanner.
-Scans every currently TRADING USDT-quoted PERPETUAL contract.
-No API keys, no account access, and absolutely no order placement.
+"""Supertrend Retest - Binance USDT-M Futures scanner + PAPER TRADING.
+Scans active USDT-M perpetual contracts. Never places real orders.
+Paper trades open only on CONFIRMED signals and are tracked in SQLite.
+For persistence on Railway, attach a Volume mounted at /data.
 """
 import logging
 import math
+import os
+import sqlite3
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 import requests
 
@@ -20,10 +23,17 @@ TOUCH_PCT = 0.05
 SL_ATR_BUFFER = 0.1
 RR = 2.0
 SCAN_EVERY_SECONDS = 300
-MAX_WORKERS = 4                 # gentle parallel scanning for the public API
+MAX_WORKERS = 4
 REQUEST_TIMEOUT = 20
 UNIVERSE_REFRESH_SECONDS = 6 * 60 * 60
-DRY_RUN = True                  # keep True; this file never places orders
+DRY_RUN = True
+
+# Paper-account assumptions. Change only if you want a different test size.
+PAPER_NOTIONAL_USDT = 6.0       # position value, not margin; 1x reference
+PAPER_FEE_RATE = 0.0005         # assumed taker fee per side (0.05%); actual fee tier varies
+DB_PATH = os.getenv("PAPER_DB_PATH", "/data/paper_trading.db")
+if not os.path.isdir(os.path.dirname(DB_PATH) or "."):
+    DB_PATH = "paper_trading.db"
 
 logging.basicConfig(
     level=logging.INFO,
@@ -36,18 +46,52 @@ _universe_cache: List[str] = []
 _universe_loaded_at = 0.0
 _seen_signals = set()
 _seen_lock = threading.Lock()
+_db_lock = threading.Lock()
+
+
+def db():
+    conn = sqlite3.connect(DB_PATH, timeout=30)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def init_db():
+    with _db_lock, db() as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS paper_trades (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                symbol TEXT NOT NULL,
+                side TEXT NOT NULL,
+                setup_type TEXT NOT NULL,
+                signal_time INTEGER NOT NULL,
+                entry REAL NOT NULL,
+                sl REAL NOT NULL,
+                tp REAL NOT NULL,
+                qty REAL NOT NULL,
+                status TEXT NOT NULL DEFAULT 'OPEN',
+                exit_price REAL,
+                exit_time INTEGER,
+                result TEXT,
+                gross_pnl REAL,
+                fees REAL,
+                net_pnl REAL,
+                last_checked_candle INTEGER NOT NULL DEFAULT 0,
+                UNIQUE(symbol, side, signal_time)
+            )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_paper_status ON paper_trades(status)")
+        conn.commit()
 
 
 def get_session() -> requests.Session:
     if not hasattr(_thread_local, "session"):
         s = requests.Session()
-        s.headers.update({"User-Agent": "SupertrendRetest-DryRun/2.0"})
+        s.headers.update({"User-Agent": "SupertrendRetest-Paper/3.0"})
         _thread_local.session = s
     return _thread_local.session
 
 
 def get_json(path: str, params: Optional[dict] = None):
-    """Public Binance request with bounded retries and rate-limit backoff."""
     url = BASE_URL + path
     for attempt in range(5):
         try:
@@ -69,22 +113,18 @@ def get_json(path: str, params: Optional[dict] = None):
 
 
 def get_all_symbols(force: bool = False) -> List[str]:
-    """All active USDT-M perpetual contracts (not Top-N, not spot, not COIN-M)."""
     global _universe_cache, _universe_loaded_at
     now = time.time()
     if _universe_cache and not force and now - _universe_loaded_at < UNIVERSE_REFRESH_SECONDS:
         return list(_universe_cache)
-
     info = get_json("/fapi/v1/exchangeInfo")
-    eligible = []
-    for item in info.get("symbols", []):
-        if (
-            item.get("quoteAsset") == "USDT"
-            and item.get("contractType") == "PERPETUAL"
-            and item.get("status") == "TRADING"
-            and item.get("symbol")
-        ):
-            eligible.append(item["symbol"])
+    eligible = [
+        item["symbol"] for item in info.get("symbols", [])
+        if item.get("quoteAsset") == "USDT"
+        and item.get("contractType") == "PERPETUAL"
+        and item.get("status") == "TRADING"
+        and item.get("symbol")
+    ]
     _universe_cache = sorted(set(eligible))
     _universe_loaded_at = now
     return list(_universe_cache)
@@ -94,8 +134,7 @@ def get_closed_candles(symbol: str) -> List[dict]:
     raw = get_json("/fapi/v1/klines", {"symbol": symbol, "interval": INTERVAL, "limit": 150})
     candles = [{"t": int(k[0]), "o": float(k[1]), "h": float(k[2]),
                 "l": float(k[3]), "c": float(k[4])} for k in raw]
-    # Never evaluate the still-forming 1H candle.
-    return candles[:-1]
+    return candles[:-1]  # ignore the still-forming candle
 
 
 def calculate_supertrend(candles: List[dict]) -> Tuple[list, list, list]:
@@ -106,11 +145,9 @@ def calculate_supertrend(candles: List[dict]) -> Tuple[list, list, list]:
     direction = [0] * n
     upper = [float("nan")] * n
     lower = [float("nan")] * n
-
     for i, c in enumerate(candles):
         pc = candles[i - 1]["c"] if i else c["c"]
         tr[i] = max(c["h"] - c["l"], abs(c["h"] - pc), abs(c["l"] - pc))
-
     total = 0.0
     for i in range(n):
         if i < ATR_PERIOD - 1:
@@ -121,7 +158,6 @@ def calculate_supertrend(candles: List[dict]) -> Tuple[list, list, list]:
             atr[i] = total / ATR_PERIOD
         else:
             atr[i] = (atr[i - 1] * (ATR_PERIOD - 1) + tr[i]) / ATR_PERIOD
-
     for i in range(ATR_PERIOD - 1, n):
         hl2 = (candles[i]["h"] + candles[i]["l"]) / 2
         up = hl2 - ST_MULTIPLIER * atr[i]
@@ -143,9 +179,7 @@ def calculate_supertrend(candles: List[dict]) -> Tuple[list, list, list]:
     return st, direction, atr
 
 
-def classify(side: str, candle: dict, st_line: float) -> Optional[Tuple[str, float]]:
-    # Mirror of the HTML scanner: bearish ST + green retest for SHORT;
-    # bullish ST + red retest for LONG.
+def classify(side: str, candle: dict, st_line: float):
     if side == "SHORT":
         if candle["c"] <= candle["o"]:
             return None
@@ -165,15 +199,13 @@ def classify(side: str, candle: dict, st_line: float) -> Optional[Tuple[str, flo
     return None
 
 
-def find_setup(candles: List[dict]) -> Optional[dict]:
+def find_setup(candles: List[dict]):
     if len(candles) < ATR_PERIOD + 3:
         return None
     st, direction, atr = calculate_supertrend(candles)
     last = len(candles) - 1
     if not direction[last]:
         return None
-
-    # Same recent-candle window and confirmation rules as the HTML scanner.
     for i in range(max(ATR_PERIOD + 1, last - 3), last + 1):
         if not direction[i] or direction[i - 1] != direction[i]:
             continue
@@ -182,7 +214,6 @@ def find_setup(candles: List[dict]) -> Optional[dict]:
         if not retest:
             continue
         retest_type, distance = retest
-
         if i == last:
             entry = candles[i]["c"]
             sl = (max(candles[i]["h"], st[i]) + SL_ATR_BUFFER * atr[i]
@@ -195,7 +226,6 @@ def find_setup(candles: List[dict]) -> Optional[dict]:
             return {"status": "PENDING", "side": side, "type": retest_type,
                     "distance_pct": distance, "entry": entry, "sl": sl, "tp": tp,
                     "candle_time": candles[i]["t"]}
-
         if i + 1 <= last and direction[i + 1] == direction[i]:
             confirm = candles[i + 1]
             confirmed = ((confirm["c"] < confirm["o"] and confirm["c"] < candles[i]["l"])
@@ -217,8 +247,7 @@ def find_setup(candles: List[dict]) -> Optional[dict]:
     return None
 
 
-def log_setup(symbol: str, setup: dict) -> None:
-    # Avoid printing the same candle's signal every five-minute scan.
+def log_setup(symbol: str, setup: dict):
     key = (symbol, setup["side"], setup["status"], setup["type"], setup["candle_time"])
     with _seen_lock:
         if key in _seen_signals:
@@ -227,27 +256,102 @@ def log_setup(symbol: str, setup: dict) -> None:
         if len(_seen_signals) > 10000:
             _seen_signals.clear()
             _seen_signals.add(key)
-    logging.info("SIGNAL FOUND: symbol=%s | side=%s | setup=%s | status=%s | time=%s UTC",
-                 symbol, setup["side"], setup["type"], setup["status"],
-                 time.strftime("%Y-%m-%d %H:%M", time.gmtime(setup["candle_time"] / 1000)))
-    logging.info("entry=%.10g | stop_loss=%.10g | take_profit=%.10g | risk_reward=1:%.1f",
+    logging.info("SIGNAL FOUND: %s | %s | %s | %s",
+                 symbol, setup["side"], setup["type"], setup["status"])
+    logging.info("entry=%.10g | stop_loss=%.10g | take_profit=%.10g | RR=1:%.1f",
                  setup["entry"], setup["sl"], setup["tp"], RR)
-    logging.info("DRY RUN: No real order placed.")
+    logging.info("DRY RUN: no real order placed.")
+
+
+def open_paper_trade(symbol: str, setup: dict):
+    if setup["status"] != "CONFIRMED":
+        return
+    qty = PAPER_NOTIONAL_USDT / setup["entry"]
+    with _db_lock, db() as conn:
+        cur = conn.execute("""
+            INSERT OR IGNORE INTO paper_trades
+            (symbol, side, setup_type, signal_time, entry, sl, tp, qty, last_checked_candle)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (symbol, setup["side"], setup["type"], setup["candle_time"],
+              setup["entry"], setup["sl"], setup["tp"], qty, setup["candle_time"]))
+        if cur.rowcount:
+            logging.info("PAPER OPEN: %s %s | entry=%.10g SL=%.10g TP=%.10g | notional=%.2f USDT",
+                         symbol, setup["side"], setup["entry"], setup["sl"], setup["tp"],
+                         PAPER_NOTIONAL_USDT)
+
+
+def update_paper_trades(symbol: str, candles: List[dict]):
+    if not candles:
+        return
+    latest = candles[-1]
+    with _db_lock, db() as conn:
+        rows = conn.execute(
+            "SELECT * FROM paper_trades WHERE status='OPEN' AND symbol=?", (symbol,)
+        ).fetchall()
+        for trade in rows:
+            if latest["t"] <= trade["last_checked_candle"]:
+                continue
+            side = trade["side"]
+            if side == "LONG":
+                sl_hit = latest["l"] <= trade["sl"]
+                tp_hit = latest["h"] >= trade["tp"]
+            else:
+                sl_hit = latest["h"] >= trade["sl"]
+                tp_hit = latest["l"] <= trade["tp"]
+            # If both levels occur inside one 1H candle, assume SL first (conservative).
+            if not sl_hit and not tp_hit:
+                conn.execute("UPDATE paper_trades SET last_checked_candle=? WHERE id=?",
+                             (latest["t"], trade["id"]))
+                continue
+            result = "SL" if sl_hit else "TP"
+            exit_price = trade["sl"] if sl_hit else trade["tp"]
+            direction = 1 if side == "LONG" else -1
+            gross = (exit_price - trade["entry"]) * trade["qty"] * direction
+            fees = PAPER_NOTIONAL_USDT * PAPER_FEE_RATE + trade["qty"] * exit_price * PAPER_FEE_RATE
+            net = gross - fees
+            conn.execute("""
+                UPDATE paper_trades SET status='CLOSED', exit_price=?, exit_time=?,
+                result=?, gross_pnl=?, fees=?, net_pnl=?, last_checked_candle=? WHERE id=?
+            """, (exit_price, latest["t"], result, gross, fees, net, latest["t"], trade["id"]))
+            logging.info("PAPER CLOSED: %s %s | %s | net P&L=%+.4f USDT",
+                         symbol, side, result, net)
+        conn.commit()
+
+
+def paper_report():
+    with _db_lock, db() as conn:
+        row = conn.execute("""
+            SELECT COUNT(*) total,
+                   SUM(CASE WHEN status='OPEN' THEN 1 ELSE 0 END) open_count,
+                   SUM(CASE WHEN result='TP' THEN 1 ELSE 0 END) wins,
+                   SUM(CASE WHEN result='SL' THEN 1 ELSE 0 END) losses,
+                   COALESCE(SUM(net_pnl),0) net_pnl,
+                   COALESCE(SUM(fees),0) fees
+            FROM paper_trades
+        """).fetchone()
+        closed = (row["wins"] or 0) + (row["losses"] or 0)
+        win_rate = (row["wins"] or 0) / closed * 100 if closed else 0
+        logging.info("PAPER REPORT | total=%s | open=%s | TP=%s | SL=%s | win_rate=%.1f%% | net_P&L=%+.4f USDT | fees=%.4f",
+                     row["total"] or 0, row["open_count"] or 0, row["wins"] or 0,
+                     row["losses"] or 0, win_rate, row["net_pnl"], row["fees"])
+        return row
 
 
 def scan_one(symbol: str):
     candles = get_closed_candles(symbol)
+    update_paper_trades(symbol, candles)
     setup = find_setup(candles)
     if setup:
         log_setup(symbol, setup)
+        open_paper_trade(symbol, setup)
     return setup is not None
 
 
 def scan_once():
     symbols = get_all_symbols()
     total = len(symbols)
-    logging.info("SUPERTREND RETEST BOT DRY RUN | Timeframe=%s | Direction=LONG+SHORT", INTERVAL)
-    logging.info("Total eligible USDT-M perpetual coins: %s | RR=1:%.1f | Leverage reference=1x", total, RR)
+    logging.info("SUPERTREND RETEST BOT | %s | Direction=LONG+SHORT | DRY RUN / PAPER ONLY", INTERVAL)
+    logging.info("Total eligible USDT-M perpetual coins: %s | RR=1:%.1f", total, RR)
     completed = 0
     found = 0
     with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
@@ -265,11 +369,15 @@ def scan_once():
             if completed % 10 == 0 or completed == total:
                 logging.info("Scanned %s/%s coins", completed, total)
     logging.info("Scan complete. Setups found this scan: %s", found)
+    paper_report()
 
 
 def main():
-    logging.info("Starting Supertrend Retest scanner in DRY RUN mode. No orders can be placed.")
+    init_db()
+    logging.info("Starting scanner in DRY RUN + PAPER TRADING mode. Real orders are impossible.")
     logging.info("Settings: all active USDT-M perpetuals | 1H | LONG+SHORT | ATR=10 | Multiplier=3 | Near=0.4%% | Touch=0.05%% | SL buffer=0.1 ATR | RR=1:2")
+    logging.info("Paper assumptions: notional=%.2f USDT | leverage reference=1x | assumed fee=%.3f%% per side | DB=%s",
+                 PAPER_NOTIONAL_USDT, PAPER_FEE_RATE * 100, DB_PATH)
     while True:
         started = time.time()
         try:
