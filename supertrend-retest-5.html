@@ -1,0 +1,702 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Supertrend रीटेस्ट स्कैनर — सभी कॉइन्स</title>
+<style>
+:root{
+  --bg:#f3f5f8; --panel:#ffffff; --line:#dde2e9; --text:#18202b; --muted:#5d6978;
+  --up:#0c9a68; --down:#d42b49; --gold:#a87800; --chip:#eef1f5;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#0d1116; --panel:#161b22; --line:#2a313b; --text:#e6e9ee; --muted:#8b949e;
+    --up:#2ebd85; --down:#f6465d; --gold:#f0b90b; --chip:#1e252e;
+    color-scheme: dark;
+  }
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans Devanagari",sans-serif;line-height:1.5;-webkit-text-size-adjust:100%}
+main{max-width:860px;margin:0 auto;padding:14px 12px 48px}
+h1{font-size:1.25rem;margin:4px 0 2px;font-weight:700}
+.sub{margin:0 0 14px;color:var(--muted);font-size:.9rem}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;margin-bottom:10px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;padding:10px;align-items:center}
+.bar select,.grid input[type=number]{background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:8px 10px;font:inherit}
+button{font:inherit;cursor:pointer;border-radius:6px;border:1px solid var(--line);background:var(--chip);color:var(--text);padding:8px 14px}
+button.primary{background:var(--gold);border-color:var(--gold);color:#101010;font-weight:600}
+button:disabled{opacity:.55;cursor:not-allowed}
+button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible,.card:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.side-row{display:flex;gap:16px;flex-wrap:wrap;padding:10px 12px;font-size:.95rem}
+.side-row label{display:flex;align-items:center;gap:7px;cursor:pointer;user-select:none}
+#msg{margin:6px 2px 10px;font-size:.85rem;color:var(--muted);min-height:1.3em}
+.progress{height:6px;background:var(--chip);border-radius:4px;overflow:hidden;margin:0 0 10px}
+.progress>i{display:block;height:100%;width:0;background:var(--gold);transition:width .15s}
+details summary{padding:10px 12px;cursor:pointer;font-weight:600}
+.inner{padding:2px 12px 12px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.grid label{display:flex;flex-direction:column;font-size:.82rem;color:var(--muted);gap:3px}
+.grid label.chk{flex-direction:row;align-items:center;gap:8px;color:var(--text);font-size:.9rem}
+.grid .full{grid-column:1/-1}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);text-align:center}
+.stats div{padding:10px 6px;border-right:1px solid var(--line)}
+.stats div:last-child{border-right:0}
+.stats strong{display:block;font-size:1.2rem;font-variant-numeric:tabular-nums}
+.stats span{font-size:.75rem;color:var(--muted)}
+.filters{display:flex;flex-wrap:wrap;gap:8px;padding:8px 10px;border-bottom:1px solid var(--line);align-items:center}
+.filters select,.filters input{font:inherit;padding:6px 8px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--text)}
+.filters input{flex:1 1 120px;min-width:100px}
+.card{display:block;width:100%;text-align:left;padding:12px 14px;border:0;border-bottom:1px solid var(--line);border-left:4px solid transparent;background:var(--panel);cursor:pointer}
+.card:last-child{border-bottom:0}
+.card.L{border-left-color:var(--up)}
+.card.S{border-left-color:var(--down)}
+.card.sel{background:var(--chip)}
+.card .top{display:flex;justify-content:space-between;gap:8px;align-items:baseline;flex-wrap:wrap}
+.card .sym{font-weight:700;font-size:1.05rem}
+.card .rank{display:inline-block;min-width:1.8em;padding:1px 7px;border-radius:999px;background:var(--chip);font-size:.75rem;font-weight:700;color:var(--muted);margin-right:6px;font-variant-numeric:tabular-nums}
+.card .tag{font-size:.8rem;font-weight:600;padding:2px 8px;border-radius:999px;color:#fff}
+.card .tag.L{background:var(--up)} .card .tag.S{background:var(--down)}
+.card .meta{font-size:.85rem;color:var(--muted);margin-top:4px;font-variant-numeric:tabular-nums}
+.card .status{margin-top:6px;font-size:.85rem;font-weight:600}
+.card .status.pend{color:var(--gold)}
+.card .status.ok{color:var(--up)}
+.empty{padding:28px 16px;text-align:center;color:var(--muted)}
+.note{color:var(--muted);font-size:.82rem;margin:8px 0 0}
+ol.rules{margin:0;padding-left:20px}
+ol.rules li{margin-bottom:6px}
+
+/* chart panel */
+.chartbox{display:none;margin-bottom:10px}
+.chartbox.show{display:block}
+.charthead{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line)}
+.charthead .title{font-weight:700;font-size:1rem}
+.charthead .close{margin-left:auto}
+.chartwrap{position:relative;overflow:hidden}
+canvas{display:block;width:100%;touch-action:pan-y;cursor:grab}
+.zoom{display:flex;gap:6px;padding:8px 10px;border-top:1px solid var(--line);flex-wrap:wrap;align-items:center}
+.zoom span{color:var(--muted);font-size:.8rem;margin-left:auto}
+.legend{display:flex;gap:14px;flex-wrap:wrap;padding:8px 10px;border-top:1px solid var(--line);font-size:.8rem;color:var(--muted)}
+.legend i{display:inline-block;width:16px;height:3px;border-radius:2px;vertical-align:middle;margin-right:5px}
+.legend b{display:inline-block;width:10px;height:10px;border:1.5px solid var(--gold);vertical-align:middle;margin-right:5px}
+</style>
+</head>
+<body>
+<main>
+  <h1>Supertrend रीटेस्ट स्कैनर</h1>
+  <p class="sub">Binance Futures के सभी USDT perpetual coins पर स्कैन — सेटअप वाले coins + रैंक + चार्ट।</p>
+
+  <section class="panel">
+    <div class="side-row">
+      <label><input type="checkbox" id="enLong" checked> <span style="color:var(--up)">Bullish (Long)</span></label>
+      <label><input type="checkbox" id="enShort" checked> <span style="color:var(--down)">Bearish (Short)</span></label>
+    </div>
+    <div class="bar">
+      <select id="iv" aria-label="टाइमफ्रेम">
+        <option>15m</option><option>30m</option><option selected>1h</option><option>2h</option><option>4h</option><option>1d</option>
+      </select>
+      <select id="topN" aria-label="कितने coins">
+        <option value="50">Top 50 volume</option>
+        <option value="100" selected>Top 100 volume</option>
+        <option value="200">Top 200 volume</option>
+        <option value="all">सभी coins</option>
+      </select>
+      <button class="primary" id="scanBtn">स्कैन शुरू</button>
+      <button id="stopBtn" disabled>रोको</button>
+    </div>
+  </section>
+
+  <p id="msg">तैयार। स्कैन दबाने पर Binance से डेटा आएगा।</p>
+  <div class="progress" id="progWrap" hidden><i id="prog"></i></div>
+
+  <details class="panel">
+    <summary>सेटिंग्स</summary>
+    <div class="inner grid">
+      <label>ATR पीरियड<input type="number" id="p" value="10" min="2" max="50" step="1"></label>
+      <label>Multiplier<input type="number" id="m" value="3" min="0.5" max="10" step="0.1"></label>
+      <label>Near दूरी (% भाव)<input type="number" id="near" value="0.4" min="0.05" max="5" step="0.05"></label>
+      <label>RR (TP/SL)<input type="number" id="rr" value="1.3" min="0.5" max="10" step="0.1"></label>
+      <label>SL बफ़र (ATR×)<input type="number" id="buf" value="0.1" min="0" max="2" step="0.05"></label>
+      <label class="chk full"><input type="checkbox" id="tSweep" checked>Sweep (wick लाइन के पार)</label>
+      <label class="chk full"><input type="checkbox" id="tTouch" checked>Touch (wick लाइन को छुए)</label>
+      <label class="chk full"><input type="checkbox" id="tNear" checked>Near (लाइन के पास लौटे)</label>
+      <label class="chk full"><input type="checkbox" id="needConf" checked>कन्फर्मेशन कैंडल भी देखो (पेंडिंग + कन्फर्म्ड दोनों)</label>
+      <label class="chk full"><input type="checkbox" id="onlyPend">सिर्फ़ पेंडिंग सेटअप (अगली कैंडल का इंतज़ार)</label>
+    </div>
+  </details>
+
+  <details class="panel">
+    <summary>स्ट्रैटेजी नियम</summary>
+    <div class="inner">
+      <ol class="rules">
+        <li><b>Bearish / Short:</b> Supertrend लाल। हरी कैंडल लाइन तक Touch / Sweep / Near करे।</li>
+        <li>अगली कैंडल लाल बंद होकर पिछले Low के नीचे → शॉर्ट कन्फर्म।</li>
+        <li><b>Bullish / Long:</b> उल्टा — लाल कैंडल लाइन तक, अगली हरी High के ऊपर।</li>
+        <li>कॉइन कार्ड पर क्लिक → चार्ट खुलेगा (रीटेस्ट हाइलाइट + Supertrend)।</li>
+      </ol>
+      <p class="note">यह पैटर्न स्कैनर है, ट्रेडिंग सलाह नहीं।</p>
+    </div>
+  </details>
+
+  <section class="panel stats">
+    <div><strong id="stScanned">0</strong><span>स्कैन हुए</span></div>
+    <div><strong id="stFound">0</strong><span>सेटअप मिले</span></div>
+    <div><strong id="stTotal">–</strong><span>कुल coins</span></div>
+  </section>
+
+  <!-- Chart panel (shows when a result is selected) -->
+  <section class="panel chartbox" id="chartBox">
+    <div class="charthead">
+      <span class="title" id="chartTitle">—</span>
+      <button class="close" id="chartClose">बंद</button>
+    </div>
+    <div class="chartwrap">
+      <canvas id="chart" aria-label="कैंडल चार्ट और Supertrend"></canvas>
+    </div>
+    <div class="zoom">
+      <button id="zi">+</button>
+      <button id="zo">−</button>
+      <button id="zl">आख़िरी</button>
+      <span>खींचकर पैन · रीटेस्ट गोल्ड बॉक्स में</span>
+    </div>
+    <div class="legend">
+      <span><i style="background:var(--down)"></i>बेरिश ST</span>
+      <span><i style="background:var(--up)"></i>बुलिश ST</span>
+      <span><b></b>रीटेस्ट कैंडल</span>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="filters">
+      <input type="search" id="search" placeholder="सिंबल खोजें… BTC, SOL" autocomplete="off" spellcheck="false">
+      <span style="color:var(--muted);font-size:.85rem">सॉर्ट:</span>
+      <select id="sortBy">
+        <option value="rank">रैंक (Volume)</option>
+        <option value="side">Side</option>
+        <option value="sym">Symbol</option>
+        <option value="dist">दूरी %</option>
+      </select>
+      <span id="resultCount" style="margin-left:auto;color:var(--muted);font-size:.85rem"></span>
+    </div>
+    <div id="list"><div class="empty">स्कैन दबाकर शुरू करें। कार्ड पर क्लिक = चार्ट।</div></div>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let allSymbols = [];
+let results = [];
+let scanning = false;
+let abortScan = false;
+let selectedSym = null;
+let chartData = null; // { candles, calc, setup, view }
+const klineCache = {}; // symbol -> candles (during/after scan)
+
+function opts() {
+  return {
+    p: Math.max(2, parseInt($('p').value) || 10),
+    m: parseFloat($('m').value) || 3,
+    near: parseFloat($('near').value) || 0.4,
+    touch: 0.05,
+    rr: parseFloat($('rr').value) || 1.3,
+    buf: parseFloat($('buf').value) || 0,
+    enLong: $('enLong').checked,
+    enShort: $('enShort').checked,
+    types: { sweep: $('tSweep').checked, touch: $('tTouch').checked, near: $('tNear').checked },
+    needConf: $('needConf').checked,
+    onlyPend: $('onlyPend').checked
+  };
+}
+
+async function loadUniverse() {
+  $('msg').textContent = 'Binance से coin लिस्ट आ रही है…';
+  try {
+    const [infoR, tickR] = await Promise.all([
+      fetch('https://fapi.binance.com/fapi/v1/exchangeInfo'),
+      fetch('https://fapi.binance.com/fapi/v1/ticker/24hr')
+    ]);
+    if (!infoR.ok) throw new Error('exchangeInfo ' + infoR.status);
+    if (!tickR.ok) throw new Error('ticker ' + tickR.status);
+    const info = await infoR.json();
+    const ticks = await tickR.json();
+    const volMap = {};
+    for (const t of ticks) volMap[t.symbol] = +t.quoteVolume || 0;
+
+    allSymbols = (info.symbols || [])
+      .filter(s => s.quoteAsset === 'USDT' && s.contractType === 'PERPETUAL' && s.status === 'TRADING')
+      .map(s => ({ symbol: s.symbol, quoteVolume: volMap[s.symbol] || 0 }))
+      .sort((a, b) => b.quoteVolume - a.quoteVolume);
+
+    // assign global volume rank
+    allSymbols.forEach((s, i) => { s.volRank = i + 1; });
+
+    if (!allSymbols.length) throw new Error('empty');
+    $('stTotal').textContent = allSymbols.length;
+    $('msg').textContent = `${allSymbols.length} USDT perpetual coins मिले।`;
+  } catch (e) {
+    const fallback = ['BTCUSDT','ETHUSDT','BNBUSDT','SOLUSDT','XRPUSDT','DOGEUSDT','ADAUSDT','AVAXUSDT','DOTUSDT','LINKUSDT','LTCUSDT','BCHUSDT','ATOMUSDT','NEARUSDT','APTUSDT','ARBUSDT','OPUSDT','SUIUSDT','INJUSDT','TIAUSDT','WLDUSDT','FETUSDT','AAVEUSDT','MKRUSDT','ORDIUSDT','WIFUSDT','JUPUSDT','ENAUSDT','TAOUSDT','SSVUSDT'];
+    allSymbols = fallback.map((s, i) => ({ symbol: s, quoteVolume: 1e12 - i, volRank: i + 1 }));
+    $('stTotal').textContent = allSymbols.length;
+    $('msg').textContent = 'API उपलब्ध नहीं — fallback लिस्ट।';
+  }
+}
+
+function supertrend(cs, p, m) {
+  const n = cs.length;
+  const tr = new Array(n), atr = new Array(n).fill(NaN);
+  const st = new Array(n).fill(NaN), dir = new Array(n).fill(0);
+  const up = new Array(n).fill(NaN), dn = new Array(n).fill(NaN);
+  for (let i = 0; i < n; i++) {
+    const pc = i ? cs[i - 1].c : cs[i].c;
+    tr[i] = Math.max(cs[i].h - cs[i].l, Math.abs(cs[i].h - pc), Math.abs(cs[i].l - pc));
+  }
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    if (i < p - 1) { sum += tr[i]; continue; }
+    if (i === p - 1) { sum += tr[i]; atr[i] = sum / p; }
+    else atr[i] = (atr[i - 1] * (p - 1) + tr[i]) / p;
+  }
+  for (let i = p - 1; i < n; i++) {
+    const hl2 = (cs[i].h + cs[i].l) / 2;
+    let u = hl2 - m * atr[i], d = hl2 + m * atr[i];
+    if (i > p - 1) {
+      if (cs[i - 1].c > up[i - 1]) u = Math.max(u, up[i - 1]);
+      if (cs[i - 1].c < dn[i - 1]) d = Math.min(d, dn[i - 1]);
+      dir[i] = dir[i - 1];
+      if (dir[i] === -1 && cs[i].c > dn[i - 1]) dir[i] = 1;
+      else if (dir[i] === 1 && cs[i].c < up[i - 1]) dir[i] = -1;
+    } else dir[i] = 1;
+    up[i] = u; dn[i] = d;
+    st[i] = dir[i] === 1 ? u : d;
+  }
+  return { st, dir, atr };
+}
+
+function classify(side, c, stLine, o) {
+  if (side === 'S') {
+    if (c.c <= c.o) return null;
+    if (c.h > stLine) return { type: 'sweep', d: (c.h - stLine) / stLine * 100 };
+    const d = (stLine - c.h) / stLine * 100;
+    if (d <= o.touch) return { type: 'touch', d };
+    if (d <= o.near) return { type: 'near', d };
+  } else {
+    if (c.c >= c.o) return null;
+    if (c.l < stLine) return { type: 'sweep', d: (stLine - c.l) / stLine * 100 };
+    const d = (c.l - stLine) / stLine * 100;
+    if (d <= o.touch) return { type: 'touch', d };
+    if (d <= o.near) return { type: 'near', d };
+  }
+  return null;
+}
+
+function findSetup(cs, o) {
+  if (cs.length < o.p + 3) return null;
+  const calc = supertrend(cs, o.p, o.m);
+  const { st, dir, atr } = calc;
+  const n = cs.length;
+  const last = n - 1;
+  if (!dir[last]) return null;
+
+  for (let i = Math.max(o.p + 1, last - 3); i <= last; i++) {
+    if (!dir[i] || dir[i - 1] !== dir[i]) continue;
+    const side = dir[i] === -1 ? 'S' : 'L';
+    if (side === 'L' && !o.enLong) continue;
+    if (side === 'S' && !o.enShort) continue;
+
+    const k = classify(side, cs[i], st[i], o);
+    if (!k || !o.types[k.type]) continue;
+
+    if (i === last) {
+      const entry = cs[i].c;
+      const sl = side === 'S'
+        ? Math.max(cs[i].h, st[i]) + o.buf * atr[i]
+        : Math.min(cs[i].l, st[i]) - o.buf * atr[i];
+      const risk = side === 'S' ? (sl - entry) : (entry - sl);
+      const tp = risk > 0
+        ? (side === 'S' ? entry - o.rr * risk : entry + o.rr * risk)
+        : null;
+      return {
+        side, type: k.type, d: k.d, status: 'pending',
+        retestIdx: i, confIdx: null,
+        price: entry, st: st[i], atr: atr[i],
+        entryHint: entry, slHint: sl, tpHint: tp, rr: o.rr,
+        calc
+      };
+    }
+
+    if (i + 1 <= last && dir[i + 1] === dir[i]) {
+      const nx = cs[i + 1];
+      const ok = side === 'S'
+        ? (nx.c < nx.o && nx.c < cs[i].l)
+        : (nx.c > nx.o && nx.c > cs[i].h);
+      if (!ok) continue;
+      if (o.onlyPend) continue;
+      if (i + 1 < last - 1) continue;
+
+      const entry = nx.c;
+      const sl = side === 'S'
+        ? Math.max(cs[i].h, nx.h, st[i]) + o.buf * atr[i + 1]
+        : Math.min(cs[i].l, nx.l, st[i]) - o.buf * atr[i + 1];
+      const risk = side === 'S' ? (sl - entry) : (entry - sl);
+      const tp = risk > 0
+        ? (side === 'S' ? entry - o.rr * risk : entry + o.rr * risk)
+        : null;
+
+      return {
+        side, type: k.type, d: k.d, status: 'confirmed',
+        retestIdx: i, confIdx: i + 1,
+        price: entry, st: st[i], atr: atr[i + 1],
+        entryHint: entry, slHint: sl, tpHint: tp, rr: o.rr,
+        calc
+      };
+    }
+  }
+  return null;
+}
+
+async function fetchKlines(symbol, interval) {
+  const r = await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${symbol}&interval=${interval}&limit=150`);
+  if (!r.ok) throw new Error('klines ' + r.status);
+  const a = await r.json();
+  return a.map(k => ({ t: k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4] }));
+}
+
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+async function runScan() {
+  if (scanning) return;
+  const o = opts();
+  if (!o.enLong && !o.enShort) {
+    $('msg').textContent = 'Bullish या Bearish में से कम से कम एक ऑन करें।';
+    return;
+  }
+  if (!allSymbols.length) await loadUniverse();
+
+  const topN = $('topN').value;
+  let list = allSymbols.slice();
+  if (topN !== 'all') list = list.slice(0, parseInt(topN, 10));
+
+  scanning = true;
+  abortScan = false;
+  results = [];
+  selectedSym = null;
+  hideChart();
+  Object.keys(klineCache).forEach(k => delete klineCache[k]);
+  $('scanBtn').disabled = true;
+  $('stopBtn').disabled = false;
+  $('progWrap').hidden = false;
+  $('prog').style.width = '0%';
+  $('stScanned').textContent = '0';
+  $('stFound').textContent = '0';
+  $('list').innerHTML = '<div class="empty">स्कैन चल रहा है…</div>';
+
+  const iv = $('iv').value;
+  const concurrency = 6;
+  let done = 0;
+  const total = list.length;
+
+  async function worker(queue) {
+    while (queue.length && !abortScan) {
+      const item = queue.shift();
+      try {
+        let cs = await fetchKlines(item.symbol, iv);
+        if (cs.length > 2) cs = cs.slice(0, -1); // drop forming
+        klineCache[item.symbol] = cs;
+        const setup = findSetup(cs, opts());
+        if (setup) {
+          const { calc, ...rest } = setup;
+          results.push({
+            symbol: item.symbol,
+            vol: item.quoteVolume,
+            volRank: item.volRank,
+            ...rest
+          });
+          // keep calc only in cache via recompute on chart open
+          $('stFound').textContent = results.length;
+          renderList();
+        }
+      } catch (e) { /* skip */ }
+      done++;
+      $('stScanned').textContent = done;
+      $('prog').style.width = ((done / total) * 100).toFixed(1) + '%';
+      $('msg').textContent = `स्कैन: ${done}/${total} · मिले: ${results.length}`;
+      await sleep(40);
+    }
+  }
+
+  const queue = list.slice();
+  await Promise.all(Array.from({ length: concurrency }, () => worker(queue)));
+
+  scanning = false;
+  $('scanBtn').disabled = false;
+  $('stopBtn').disabled = true;
+  if (abortScan) {
+    $('msg').textContent = `रोका गया। ${done}/${total} स्कैन · ${results.length} सेटअप।`;
+  } else {
+    $('msg').textContent = `पूरा। ${total} coins · ${results.length} सेटअप। कार्ड पर क्लिक = चार्ट।`;
+    $('prog').style.width = '100%';
+  }
+  renderList();
+}
+
+function fmt(p) {
+  const a = Math.abs(p);
+  const d = a < 0.01 ? 6 : a < 1 ? 5 : a < 10 ? 4 : a < 1000 ? 2 : 1;
+  return p.toFixed(d);
+}
+function fmtVol(v) {
+  if (v >= 1e9) return (v / 1e9).toFixed(1) + 'B';
+  if (v >= 1e6) return (v / 1e6).toFixed(1) + 'M';
+  if (v >= 1e3) return (v / 1e3).toFixed(0) + 'K';
+  return String(Math.round(v));
+}
+const fmtT = t => new Date(t).toLocaleString('en-GB', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+
+function sortedResults() {
+  const o = opts();
+  const q = ($('search').value || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  let arr = results.filter(r => {
+    if (!((r.side === 'L' && o.enLong) || (r.side === 'S' && o.enShort))) return false;
+    if (q && !r.symbol.includes(q)) return false;
+    return true;
+  });
+  const key = $('sortBy').value;
+  arr.sort((a, b) => {
+    if (key === 'sym') return a.symbol.localeCompare(b.symbol);
+    if (key === 'dist') return a.d - b.d;
+    if (key === 'side') {
+      if (a.side !== b.side) return a.side === 'L' ? -1 : 1;
+      return (a.volRank || 9999) - (b.volRank || 9999);
+    }
+    return (a.volRank || 9999) - (b.volRank || 9999);
+  });
+  return arr;
+}
+
+function renderList() {
+  const arr = sortedResults();
+  $('resultCount').textContent = arr.length ? arr.length + ' दिख रहे' : '';
+  const el = $('list');
+  if (!arr.length) {
+    const hasQ = ($('search').value || '').trim();
+    el.innerHTML = hasQ
+      ? '<div class="empty">इस सर्च से कोई सेटअप नहीं मिला। सर्च साफ़ करके देखें।</div>'
+      : '<div class="empty">कोई सेटअप नहीं मिला। Near दूरी बढ़ाएँ या Top N बदलें।</div>';
+    return;
+  }
+  el.innerHTML = arr.map(r => {
+    const sideLabel = r.side === 'L' ? 'Bullish / Long' : 'Bearish / Short';
+    const stLabel = r.status === 'pending'
+      ? '<span class="status pend">⏳ पेंडिंग — कन्फर्मेशन का इंतज़ार</span>'
+      : '<span class="status ok">✓ कन्फर्म — एंट्री सेटअप</span>';
+    const typeHindi = { sweep: 'Sweep', touch: 'Touch', near: 'Near' }[r.type];
+    const tpStr = r.tpHint != null ? ` · TP ~${fmt(r.tpHint)} (${r.rr || 1.3}R)` : '';
+    const extra = r.entryHint != null
+      ? ` · Entry ~${fmt(r.entryHint)} · SL ~${fmt(r.slHint)}${tpStr}`
+      : ` · SL ~${fmt(r.slHint)}${tpStr}`;
+    const sel = r.symbol === selectedSym ? ' sel' : '';
+    return `<button type="button" class="card ${r.side}${sel}" data-sym="${r.symbol}">
+      <div class="top">
+        <span class="sym"><span class="rank">#${r.volRank || '–'}</span>${r.symbol}</span>
+        <span class="tag ${r.side}">${sideLabel}</span>
+      </div>
+      <div class="meta">${typeHindi} · लाइन से ${r.d.toFixed(2)}% · भाव ${fmt(r.price)} · ST ${fmt(r.st)} · Vol ${fmtVol(r.vol)}${extra}</div>
+      ${stLabel}
+    </button>`;
+  }).join('');
+
+  el.querySelectorAll('.card').forEach(btn => {
+    btn.onclick = () => openChart(btn.dataset.sym);
+  });
+}
+
+/* ---------- Chart ---------- */
+function hideChart() {
+  $('chartBox').classList.remove('show');
+  selectedSym = null;
+  chartData = null;
+}
+
+async function openChart(sym) {
+  selectedSym = sym;
+  renderList();
+  const setup = results.find(r => r.symbol === sym);
+  if (!setup) return;
+
+  $('chartTitle').textContent = `${sym} · ${setup.side === 'L' ? 'Bullish' : 'Bearish'} · ${setup.type}`;
+  $('chartBox').classList.add('show');
+  $('chartBox').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+
+  let cs = klineCache[sym];
+  if (!cs || cs.length < 20) {
+    try {
+      $('msg').textContent = `${sym} चार्ट लोड हो रहा है…`;
+      cs = await fetchKlines(sym, $('iv').value);
+      if (cs.length > 2) cs = cs.slice(0, -1);
+      klineCache[sym] = cs;
+    } catch (e) {
+      $('msg').textContent = 'चार्ट डेटा नहीं मिला।';
+      return;
+    }
+  }
+
+  const o = opts();
+  const calc = supertrend(cs, o.p, o.m);
+  // re-detect indices on this series
+  const found = findSetup(cs, o);
+  chartData = {
+    candles: cs,
+    calc,
+    setup: found || setup,
+    view: { n: Math.min(80, cs.length), off: 0 }
+  };
+  drawChart();
+  $('msg').textContent = `${sym} चार्ट तैयार।`;
+}
+
+function drawChart() {
+  if (!chartData) return;
+  const { candles, calc, setup, view } = chartData;
+  const cv = $('chart'), wrap = cv.parentElement;
+  const dpr = window.devicePixelRatio || 1;
+  const W = wrap.clientWidth, H = Math.max(300, Math.min(420, Math.round(W * 0.85)));
+  cv.width = W * dpr; cv.height = H * dpr; cv.style.height = H + 'px';
+  const x = cv.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const css = getComputedStyle(document.documentElement);
+  const col = k => css.getPropertyValue(k).trim();
+  const UP = col('--up'), DN = col('--down'), GOLD = col('--gold'), TXT = col('--text'), MUT = col('--muted'), LINE = col('--line'), PAN = col('--panel');
+  x.fillStyle = PAN; x.fillRect(0, 0, W, H);
+  const n = candles.length; if (!n) return;
+
+  const cnt = Math.min(view.n, n);
+  view.off = Math.max(0, Math.min(view.off, n - cnt));
+  const end = n - view.off, start = end - cnt;
+  const padL = 6, padR = 62, padT = 14, padB = 22;
+  const pw = W - padL - padR, ph = H - padT - padB;
+
+  let lo = Infinity, hi = -Infinity;
+  for (let i = start; i < end; i++) {
+    lo = Math.min(lo, candles[i].l); hi = Math.max(hi, candles[i].h);
+    if (isFinite(calc.st[i])) { lo = Math.min(lo, calc.st[i]); hi = Math.max(hi, calc.st[i]); }
+  }
+  const mg = (hi - lo) * 0.06 || hi * 0.01; lo -= mg; hi += mg;
+  const Y = p => padT + (hi - p) / (hi - lo) * ph;
+  const cw = pw / cnt;
+  const X = i => padL + (i - start + 0.5) * cw;
+  view._cw = cw;
+
+  x.font = '11px system-ui,sans-serif'; x.textBaseline = 'middle';
+  for (let g = 0; g <= 5; g++) {
+    const p = lo + (hi - lo) * g / 5, y = Y(p);
+    x.strokeStyle = LINE; x.lineWidth = 1; x.beginPath(); x.moveTo(padL, y); x.lineTo(padL + pw, y); x.stroke();
+    x.fillStyle = MUT; x.textAlign = 'left'; x.fillText(fmt(p), padL + pw + 6, y);
+  }
+  x.textBaseline = 'alphabetic'; x.fillStyle = MUT;
+  [start, Math.floor((start + end) / 2), end - 1].forEach((i, k) => {
+    x.textAlign = k === 0 ? 'left' : k === 2 ? 'right' : 'center';
+    const px = k === 0 ? padL : k === 2 ? padL + pw : X(i);
+    x.fillText(fmtT(candles[i].t), px, H - 6);
+  });
+
+  const bw = Math.max(1, cw * 0.66);
+  for (let i = start; i < end; i++) {
+    const c = candles[i], up = c.c >= c.o, xc = X(i);
+    x.strokeStyle = x.fillStyle = up ? UP : DN;
+    x.lineWidth = 1; x.beginPath(); x.moveTo(xc, Y(c.h)); x.lineTo(xc, Y(c.l)); x.stroke();
+    const yt = Y(Math.max(c.o, c.c)), yb = Y(Math.min(c.o, c.c));
+    x.fillRect(xc - bw / 2, yt, bw, Math.max(1, yb - yt));
+  }
+
+  x.lineWidth = 1.8;
+  for (let i = Math.max(start, 1); i < end; i++) {
+    if (!calc.dir[i] || calc.dir[i] !== calc.dir[i - 1] || !isFinite(calc.st[i - 1])) continue;
+    x.strokeStyle = calc.dir[i] === 1 ? UP : DN;
+    x.beginPath(); x.moveTo(X(i - 1), Y(calc.st[i - 1])); x.lineTo(X(i), Y(calc.st[i])); x.stroke();
+  }
+
+  // retest ring
+  const ring = idx => {
+    if (idx == null || idx < start || idx >= end) return;
+    const c = candles[idx];
+    x.strokeStyle = GOLD; x.lineWidth = 1.5;
+    x.strokeRect(X(idx) - cw / 2 + 0.5, Y(c.h) - 3, Math.max(cw - 1, 3), Y(c.l) - Y(c.h) + 6);
+  };
+  if (setup) {
+    ring(setup.retestIdx);
+    if (setup.confIdx != null) {
+      const c = candles[setup.confIdx], xc = X(setup.confIdx), r = Math.max(4, Math.min(7, cw * 0.7));
+      if (setup.confIdx >= start && setup.confIdx < end) {
+        x.fillStyle = setup.side === 'S' ? DN : UP;
+        x.beginPath();
+        if (setup.side === 'S') { const y0 = Y(c.h) - 5; x.moveTo(xc, y0); x.lineTo(xc - r, y0 - r * 1.6); x.lineTo(xc + r, y0 - r * 1.6); }
+        else { const y0 = Y(c.l) + 5; x.moveTo(xc, y0); x.lineTo(xc - r, y0 + r * 1.6); x.lineTo(xc + r, y0 + r * 1.6); }
+        x.closePath(); x.fill();
+      }
+    }
+    // SL / entry lines
+    if (setup.slHint != null) {
+      const y = Y(setup.slHint);
+      if (y >= padT && y <= padT + ph) {
+        x.strokeStyle = DN; x.lineWidth = 1.2; x.setLineDash([5, 4]);
+        x.beginPath(); x.moveTo(padL, y); x.lineTo(padL + pw, y); x.stroke(); x.setLineDash([]);
+        x.fillStyle = DN; x.textAlign = 'left'; x.font = '11px system-ui';
+        x.fillText('SL ' + fmt(setup.slHint), padL + 4, y - 4);
+      }
+    }
+    if (setup.entryHint != null) {
+      const y = Y(setup.entryHint);
+      if (y >= padT && y <= padT + ph) {
+        x.strokeStyle = TXT; x.lineWidth = 1; x.setLineDash([4, 3]);
+        x.beginPath(); x.moveTo(padL, y); x.lineTo(padL + pw, y); x.stroke(); x.setLineDash([]);
+        x.fillStyle = TXT; x.textAlign = 'left';
+        x.fillText('Entry ' + fmt(setup.entryHint), padL + 4, y - 4);
+      }
+    }
+    if (setup.tpHint != null) {
+      const y = Y(setup.tpHint);
+      if (y >= padT && y <= padT + ph) {
+        x.strokeStyle = UP; x.lineWidth = 1.2; x.setLineDash([5, 4]);
+        x.beginPath(); x.moveTo(padL, y); x.lineTo(padL + pw, y); x.stroke(); x.setLineDash([]);
+        x.fillStyle = UP; x.textAlign = 'left'; x.font = '11px system-ui';
+        x.fillText('TP ' + fmt(setup.tpHint) + ' (' + (setup.rr || 1.3) + 'R)', padL + 4, y - 4);
+      }
+    }
+  }
+}
+
+(function panChart() {
+  const cv = $('chart'); let drag = null;
+  cv.addEventListener('pointerdown', e => {
+    if (!chartData) return;
+    drag = { x: e.clientX, off: chartData.view.off };
+    cv.setPointerCapture(e.pointerId); cv.style.cursor = 'grabbing';
+  });
+  cv.addEventListener('pointermove', e => {
+    if (!drag || !chartData || !chartData.view._cw) return;
+    chartData.view.off = drag.off + Math.round((e.clientX - drag.x) / chartData.view._cw);
+    drawChart();
+  });
+  const stop = () => { drag = null; cv.style.cursor = 'grab'; };
+  cv.addEventListener('pointerup', stop); cv.addEventListener('pointercancel', stop);
+})();
+
+$('zi').onclick = () => { if (!chartData) return; chartData.view.n = Math.max(25, Math.round(chartData.view.n * 0.7)); drawChart(); };
+$('zo').onclick = () => { if (!chartData) return; chartData.view.n = Math.min(150, Math.round(chartData.view.n / 0.7)); drawChart(); };
+$('zl').onclick = () => { if (!chartData) return; chartData.view.off = 0; drawChart(); };
+$('chartClose').onclick = () => { hideChart(); renderList(); };
+
+$('scanBtn').onclick = runScan;
+$('stopBtn').onclick = () => { abortScan = true; };
+$('enLong').onchange = $('enShort').onchange = () => renderList();
+$('sortBy').onchange = () => renderList();
+$('search').oninput = () => renderList();
+$('onlyPend').onchange = () => { if ($('onlyPend').checked) $('needConf').checked = true; };
+window.addEventListener('resize', () => chartData && drawChart());
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => chartData && drawChart());
+
+loadUniverse();
+</script>
+</body>
+</html>
